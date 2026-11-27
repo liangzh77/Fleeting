@@ -222,7 +222,7 @@ func TestDailyAndMonthlyHappyPath(t *testing.T) {
 	a := mustCreate(t, st, "昨晚和孩子聊了 3 次，控制还是放手？", "mock-evidence-a", mustTime("2026-10-01T00:00:00Z"))
 	b := mustCreate(t, st, "AI 产品想减少控制，但也担心错误。", "mock-evidence-b", mustTime("2026-10-02T10:00:00Z"))
 
-	if err := service.Generate("day", a.Day, ""); err != nil {
+	if err := service.Generate("day", a.Day); err != nil {
 		t.Fatal(err)
 	}
 	daily := readyData(t, st, "day", a.Day)
@@ -239,7 +239,7 @@ func TestDailyAndMonthlyHappyPath(t *testing.T) {
 		t.Fatalf("promptVersion: %+v", daily["promptVersion"])
 	}
 
-	if err := service.Generate("month", "2026-10", ""); err != nil {
+	if err := service.Generate("month", "2026-10"); err != nil {
 		t.Fatal(err)
 	}
 	monthly := readyData(t, st, "month", "2026-10")
@@ -348,7 +348,7 @@ func TestGroundingNormalizationAndChunkedMonthly(t *testing.T) {
 				warnings = append(warnings, format)
 			})
 			month := entry.Day[:7]
-			if err := service.Generate("month", month, ""); err != nil {
+			if err := service.Generate("month", month); err != nil {
 				t.Fatal(err)
 			}
 			out := readyData(t, st, "month", month)
@@ -423,7 +423,7 @@ func TestDailyTruncationRerunsBothStages(t *testing.T) {
 		},
 	}
 	service := newTestAI(t, st, cfg, mock.fetch)
-	if err := service.Generate("day", entry.Day, ""); err != nil {
+	if err := service.Generate("day", entry.Day); err != nil {
 		t.Fatal(err)
 	}
 	out := readyData(t, st, "day", entry.Day)
@@ -496,7 +496,7 @@ func TestMonthlyTruncationCompressionAndBudget(t *testing.T) {
 	}
 	service := newTestAI(t, st, cfg, mock.fetch)
 	month := a.Day[:7]
-	if err := service.Generate("month", month, ""); err != nil {
+	if err := service.Generate("month", month); err != nil {
 		t.Fatal(err)
 	}
 	if compressions != 2 {
@@ -515,7 +515,7 @@ func TestMonthlyTruncationCompressionAndBudget(t *testing.T) {
 	}
 	fail = true
 	calls = 0
-	if err := service.Generate("month", month, ""); err == nil || !strings.Contains(err.Error(), "自动拆分/重试") {
+	if err := service.Generate("month", month); err == nil || !strings.Contains(err.Error(), "自动拆分/重试") {
 		t.Fatalf("expected bounded truncation failure, got %v", err)
 	}
 	if calls >= 10 {
@@ -597,7 +597,7 @@ func TestStructureRepairOnceAndSoftCaps(t *testing.T) {
 	}
 	service := newTestAI(t, st, cfg, mock.fetch)
 	month := entries[0].Day[:7]
-	if err := service.Generate("month", month, ""); err != nil {
+	if err := service.Generate("month", month); err != nil {
 		t.Fatal(err)
 	}
 	if repairs != 1 {
@@ -669,7 +669,7 @@ func TestFabricatedEvidenceDroppedAndOldReadyRetained(t *testing.T) {
 	}
 	service := newTestAI(t, st, cfg, mock.fetch)
 	month := a.Day[:7]
-	if err := service.Generate("month", month, ""); err != nil {
+	if err := service.Generate("month", month); err != nil {
 		t.Fatal(err)
 	}
 	out := readyData(t, st, "month", month)
@@ -681,7 +681,7 @@ func TestFabricatedEvidenceDroppedAndOldReadyRetained(t *testing.T) {
 		t.Fatal("bogus quote stored")
 	}
 	fail = true
-	err := service.Generate("month", month, "")
+	err := service.Generate("month", month)
 	if err == nil || !strings.Contains(err.Error(), "洞察不足") {
 		t.Fatalf("expected minimum failure, got %v", err)
 	}
@@ -729,7 +729,7 @@ func TestAggregationCannotExpandEvidence(t *testing.T) {
 	}
 	service := newTestAI(t, st, cfg, mock.fetch)
 	month := e.Day[:7]
-	err := service.Generate("month", month, "")
+	err := service.Generate("month", month)
 	if err == nil || !strings.Contains(err.Error(), "月度层级聚合结构校验失败") || !strings.Contains(err.Error(), "洞察不足") {
 		t.Fatalf("expected aggregate grounding failure, got %v", err)
 	}
@@ -761,23 +761,9 @@ func TestDailyFabricatedSourcesRejected(t *testing.T) {
 		},
 	} {
 		service := newTestAI(t, st, cfg, mock)
-		if err := service.Generate("day", a.Day, ""); err == nil {
+		if err := service.Generate("day", a.Day); err == nil {
 			t.Fatalf("invalid daily output accepted: %+v", mock)
 		}
-	}
-}
-
-func TestAutomaticAttemptIsDurable(t *testing.T) {
-	st := newStore(t)
-	cfg := testConfig()
-	entry := mustCreate(t, st, "自动整理材料", "a", time.Now())
-	service := newTestAI(t, st, cfg, (&standardMock{}).fetch)
-	// automaticDay is deliberately a different label than the entry day.
-	if err := service.Generate("day", entry.Day, "2026-10-08"); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.Generate("day", entry.Day, "2026-10-08"); err == nil || !strings.Contains(err.Error(), "本日自动整理已尝试") {
-		t.Fatalf("second automatic attempt: %v", err)
 	}
 }
 
@@ -793,7 +779,7 @@ func TestOversizedManualRejectedBeforeCallingModel(t *testing.T) {
 		mustCreate(t, st, strings.Repeat("x", 8000), "oversize-"+itoa(index), time.Now())
 	}
 	entries, _ := st.Entries(time.Now().UTC().Format("2006-01-02"), "day")
-	err := service.Generate("day", entries[0].Day, "")
+	err := service.Generate("day", entries[0].Day)
 	if err == nil || !strings.Contains(err.Error(), "12 万") {
 		t.Fatalf("oversized: %v", err)
 	}
@@ -836,7 +822,7 @@ func TestSharedBudgetStopsAt512(t *testing.T) {
 		return reply(map[string]any{})
 	})
 	entries, _ := st.Entries(time.Now().UTC().Format("2006-01"), "month")
-	err := service.Generate("month", entries[0].Day[:7], "")
+	err := service.Generate("month", entries[0].Day[:7])
 	if err == nil || !strings.Contains(err.Error(), "自动拆分/重试") {
 		t.Fatalf("expected budget failure, got %v", err)
 	}
@@ -875,7 +861,7 @@ func TestMonthlyThemeTaxonomyNeverExceedsTen(t *testing.T) {
 		},
 	}
 	service := newTestAI(t, st, cfg, mock.fetch)
-	if err := service.Generate("month", "2026-10", ""); err != nil {
+	if err := service.Generate("month", "2026-10"); err != nil {
 		t.Fatal(err)
 	}
 	out := readyData(t, st, "month", "2026-10")
@@ -938,7 +924,7 @@ func TestUnknownThemeRepairedThenFoldedIntoOther(t *testing.T) {
 		},
 	}
 	service := newTestAI(t, st, cfg, mock.fetch)
-	if err := service.Generate("month", "2026-10", ""); err != nil {
+	if err := service.Generate("month", "2026-10"); err != nil {
 		t.Fatal(err)
 	}
 	out := readyData(t, st, "month", "2026-10")
@@ -999,7 +985,7 @@ func TestLongEntryThemesCappedAfterChunkMerge(t *testing.T) {
 		},
 	}
 	service := newTestAI(t, st, cfg, mock.fetch)
-	if err := service.Generate("month", "2026-10", ""); err != nil {
+	if err := service.Generate("month", "2026-10"); err != nil {
 		t.Fatal(err)
 	}
 	out := readyData(t, st, "month", "2026-10")
@@ -1169,7 +1155,7 @@ func TestProviderSelectionPerCallAndRecordedModel(t *testing.T) {
 	if !service.Configured() {
 		t.Fatal("窗口内的提供商完整，应判定为已配置")
 	}
-	if err := service.Generate("day", entry.Day, ""); err != nil {
+	if err := service.Generate("day", entry.Day); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls) == 0 {
@@ -1195,7 +1181,7 @@ func TestProviderSelectionPerCallAndRecordedModel(t *testing.T) {
 	}
 	calls = nil
 	entry2 := mustCreate(t, st, "第二条记录，用于验证时段外走另一个提供商。", "route-key-2", mustTime("2026-10-02T08:00:00Z"))
-	if err := service.Generate("day", entry2.Day, ""); err != nil {
+	if err := service.Generate("day", entry2.Day); err != nil {
 		t.Fatal(err)
 	}
 	for _, call := range calls {

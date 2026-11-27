@@ -610,7 +610,7 @@ func (s *Server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请先确认向模型服务商发送所选原文")
 		return
 	}
-	if err := s.ai.Generate(kind, period, ""); err != nil {
+	if err := s.ai.Generate(kind, period); err != nil {
 		if message, isAI := ai.PublicMessage(err); isAI {
 			writeError(w, http.StatusServiceUnavailable, message)
 			return

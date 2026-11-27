@@ -596,7 +596,7 @@ func TestResultChangeRemovedAndMixed(t *testing.T) {
 	a := f.storeMustCreate("原文甲", "change-a", "2026-10-01T00:00:00Z")
 	entries, _ := f.store.Entries(a.Day, "day")
 	fingerprint := f.store.Snapshot(entries)
-	if err := f.store.ClaimResult("job-1", "day", a.Day, fingerprint, "mock", "2026-10-01T00:00:00.000Z", ""); err != nil {
+	if err := f.store.ClaimResult("job-1", "day", a.Day, fingerprint, "mock", "2026-10-01T00:00:00.000Z"); err != nil {
 		t.Fatal(err)
 	}
 	data := `{"sections":[],"sources":[{"id":"` + a.ID + `","version":1,"day":"` + a.Day + `"},{"id":"ghost","version":1,"day":"` + a.Day + `"}]}`
@@ -634,7 +634,7 @@ func TestAIConfigurationAndProviderFailures(t *testing.T) {
 	entry2 := f2.storeMustCreate("private", "failed-model", "2026-10-01T00:00:00Z")
 	// Replace the AI with a failing provider through a new handler is awkward;
 	// insert a failed job directly and verify the API never echoes provider text.
-	if err := f2.store.ClaimResult("failed-job", "day", entry2.Day, f2.store.Snapshot([]store.Entry{entry2}), "mock", "2026-10-01T00:00:00.000Z", ""); err != nil {
+	if err := f2.store.ClaimResult("failed-job", "day", entry2.Day, f2.store.Snapshot([]store.Entry{entry2}), "mock", "2026-10-01T00:00:00.000Z"); err != nil {
 		t.Fatal(err)
 	}
 	if err := f2.store.SaveFailed("failed-job", "模型服务调用失败，请检查服务端配置或稍后重试"); err != nil {

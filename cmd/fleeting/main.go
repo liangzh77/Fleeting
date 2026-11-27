@@ -22,7 +22,6 @@ import (
 	"github.com/liangzh77/fleeting/internal/ai"
 	"github.com/liangzh77/fleeting/internal/auth"
 	"github.com/liangzh77/fleeting/internal/config"
-	"github.com/liangzh77/fleeting/internal/scheduler"
 	"github.com/liangzh77/fleeting/internal/server"
 	"github.com/liangzh77/fleeting/internal/store"
 )
@@ -69,7 +68,6 @@ func serve() {
 		st.Close()
 		log.Fatal(err)
 	}
-	runScheduler := scheduler.New(st, service)
 	host := os.Getenv("HOST")
 	if host == "" {
 		host = "127.0.0.1"
@@ -84,7 +82,6 @@ func serve() {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	runScheduler.Start()
 	errorsChannel := make(chan error, 1)
 	go func() {
 		log.Printf("Fleeting 服务已启动（Go；日志不记录原文或凭据）")
@@ -98,12 +95,10 @@ func serve() {
 		log.Printf("收到 %s，正在停止", signal)
 	case err := <-errorsChannel:
 		if !errors.Is(err, http.ErrServerClosed) {
-			runScheduler.Stop()
 			st.Close()
 			log.Fatal(err)
 		}
 	}
-	runScheduler.Stop()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(ctx)

@@ -221,9 +221,9 @@ type generator struct {
 	usedModels []string
 }
 
-// Generate runs one daily or monthly organization job. automaticDay is set by
-// the scheduler and durably marks that today's automatic attempt was consumed.
-func (a *AI) Generate(kind, period, automaticDay string) error {
+// Generate runs one daily or monthly organization job. Nothing is sent to the
+// model provider unless a signed-in user explicitly requests it.
+func (a *AI) Generate(kind, period string) error {
 	if !a.Configured() {
 		return aiErr("未配置模型；记录、回看和导出仍可使用")
 	}
@@ -242,7 +242,7 @@ func (a *AI) Generate(kind, period, automaticDay string) error {
 		return aiErr("所选范围没有记录")
 	}
 	oversized := a.oversized(entries)
-	if oversized && automaticDay == "" {
+	if oversized {
 		return aiErr("首版单次最多 12 万字符 / 500 条，请缩小范围；原文未发送")
 	}
 	fingerprint := a.store.Snapshot(entries)
@@ -250,15 +250,11 @@ func (a *AI) Generate(kind, period, automaticDay string) error {
 	if err != nil {
 		return aiErr("生成失败，请稍后重试")
 	}
-	if err := a.store.ClaimResult(id, kind, period, fingerprint, a.Provider().Model, config.FormatISO(time.Now()), automaticDay); err != nil {
-		switch {
-		case errors.Is(err, store.ErrAlreadyRunning):
+	if err := a.store.ClaimResult(id, kind, period, fingerprint, a.Provider().Model, config.FormatISO(time.Now())); err != nil {
+		if errors.Is(err, store.ErrAlreadyRunning) {
 			return aiErr("已有生成进行中，请稍后重试")
-		case errors.Is(err, store.ErrAutoAttempted):
-			return aiErr("本日自动整理已尝试")
-		default:
-			return aiErr("生成失败，请稍后重试")
 		}
+		return aiErr("生成失败，请稍后重试")
 	}
 	if err := a.run(id, kind, period, entries, oversized); err != nil {
 		message := aiMessage(err)

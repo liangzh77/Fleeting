@@ -21,7 +21,7 @@ internal/config/         私有 JSON + 环境变量、origin/时区/extraBody �
 internal/auth/           scrypt、SHA-256、随机 token、UUID
 internal/store/          SQLite schema/事务/幂等/会话/限速/结果/VACUUM INTO 备份
 internal/ai/             日整理、月度分类与层级归纳、证据落地、截断拆分、结构修复、512 调用预算
-internal/scheduler/      每日 01:00 自动整理昨天
+internal/scheduler/      每日 01:00 自动整理昨天（2026-11-28 已删除，见 validation-2026-11-28-remove-auto-tidy.md）
 internal/server/         net/http API、Cookie/CSRF/Origin、静态文件、安全响应头
 web/                     免构建静态前端（index.html / app.js / style.css / favicon.svg）
 deploy/                  deploy.ps1、systemd unit、bootstrap.sh、Caddy 片段

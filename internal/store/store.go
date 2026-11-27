@@ -49,7 +49,6 @@ var (
 	ErrIdempotencyConflict = errors.New("IDEMPOTENCY_CONFLICT")
 	ErrInvalidDay          = errors.New("日期无效")
 	ErrAlreadyRunning      = errors.New("已有生成进行中，请稍后重试")
-	ErrAutoAttempted       = errors.New("本日自动整理已尝试")
 )
 
 // Store wraps the single SQLite connection used by the process.
@@ -454,7 +453,7 @@ func (s *Store) HasRunning(kind, period string) (bool, error) {
 
 // ClaimResult atomically checks the running scope (and the optional automatic
 // attempt marker) and inserts a running row.
-func (s *Store) ClaimResult(id, kind, period, fingerprint, model, generatedAt, automaticDay string) error {
+func (s *Store) ClaimResult(id, kind, period, fingerprint, model, generatedAt string) error {
 	return s.RunTx(context.Background(), func(tx *sql.Tx) error {
 		var existing string
 		err := tx.QueryRow("SELECT id FROM results WHERE kind=? AND period=? AND state='running'", kind, period).Scan(&existing)
@@ -463,20 +462,6 @@ func (s *Store) ClaimResult(id, kind, period, fingerprint, model, generatedAt, a
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
-		}
-		if automaticDay != "" {
-			key := "auto-day:" + automaticDay
-			var value string
-			err := tx.QueryRow("SELECT value FROM meta WHERE key=?", key).Scan(&value)
-			if err == nil {
-				return ErrAutoAttempted
-			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			if _, err := tx.Exec("INSERT INTO meta VALUES (?,?)", key, period); err != nil {
-				return err
-			}
 		}
 		_, err = tx.Exec(
 			"INSERT INTO results VALUES (?,?,?,?,?,?,?,?,NULL)",

@@ -105,5 +105,5 @@ FLEETING_CONFIG=/srv/apps/fleeting/shared/config.local.json \
 - 服务只监听 `127.0.0.1`，公网流量必须经过 Caddy 的 HTTPS。
 - `origin` 必须是 `https://liangz77.cn`，否则 Secure Cookie 与跨站请求校验会拒绝。
 - 登录限速只信任回环代理附加的 `X-Forwarded-For`；直连 3010 无法伪造客户端地址。
-- AI 整理会把所选范围的原文发送给**当时生效的**模型服务商（由 `llm.routes` 按服务端时钟选择）；未配置 `llm` 时全部 AI 功能关闭。
+- AI 整理会把所选范围的原文发送给**当时生效的**模型服务商（由 `llm.routes` 按服务端时钟选择）；只有登录用户点击并确认后才发送，**没有定时整理**。未配置 `llm` 时全部 AI 功能关闭。
 - SQLite、备份和导出都是未加密的私人数据，不放在静态目录；请使用加密磁盘和受控备份生命周期。
