@@ -24,6 +24,13 @@ ssh root@49.232.129.114 'install -d /srv/apps/fleeting/shared && cp /tmp/bootstr
 #    origin 必须是 https://liangz77.cn；timezone=Asia/Shanghai；database 指向 shared/data/fleeting.sqlite
 #    passwordHash 可复用旧 Node 版的 scrypt 哈希（格式与默认参数完全一致）
 #    模型配置可选；没有 llm 三项时 AI 自动关闭。
+#    需要按时间段切换服务商时，用 llm.routes（每项自带完整 provider）：
+#    {"llm":{"baseUrl":"https://ollama.com/v1","apiKey":"…","model":"deepseek-v4.1-flash",
+#            "reasoningEffort":"none","timezone":"Asia/Shanghai",
+#            "routes":[{"from":"20:00","to":"02:00","provider":{
+#              "baseUrl":"https://api.deepseek.com","apiKey":"…","model":"deepseek-flash",
+#              "reasoningEffort":"none"}}]}}
+#    窗口左闭右开、可跨零点、先写的生效；顶层字段是兜底提供商。详见仓库 README「按时段切换模型服务商」。
 #    本地生成哈希：printf '%s\n' '你的新密码' | go run ./cmd/fleeting password
 
 # 3. 发布
@@ -98,5 +105,5 @@ FLEETING_CONFIG=/srv/apps/fleeting/shared/config.local.json \
 - 服务只监听 `127.0.0.1`，公网流量必须经过 Caddy 的 HTTPS。
 - `origin` 必须是 `https://liangz77.cn`，否则 Secure Cookie 与跨站请求校验会拒绝。
 - 登录限速只信任回环代理附加的 `X-Forwarded-For`；直连 3010 无法伪造客户端地址。
-- AI 整理会把所选范围的原文发送给配置的模型服务商；未配置 `llm` 时全部 AI 功能关闭。
+- AI 整理会把所选范围的原文发送给**当时生效的**模型服务商（由 `llm.routes` 按服务端时钟选择）；未配置 `llm` 时全部 AI 功能关闭。
 - SQLite、备份和导出都是未加密的私人数据，不放在静态目录；请使用加密磁盘和受控备份生命周期。

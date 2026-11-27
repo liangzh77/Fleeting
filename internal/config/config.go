@@ -25,6 +25,18 @@ type LLM struct {
 	Model           string
 	ReasoningEffort string
 	ExtraBody       map[string]any
+	// Timezone is the wall clock used to pick a route; empty means the app
+	// timezone. Routes is ordered: the first matching window wins.
+	Timezone string
+	Routes   []Route
+}
+
+// Route is one wall-clock window with a complete provider override, so a
+// window does not depend on a second indirection level in the private file.
+type Route struct {
+	From     string
+	To       string
+	Provider LLM
 }
 
 // Config is the effective runtime configuration.
@@ -56,6 +68,8 @@ type LLMPrivate struct {
 	Model           string
 	ReasoningEffort string
 	ExtraBody       string
+	Timezone        string
+	Routes          json.RawMessage
 }
 
 var (
@@ -120,12 +134,18 @@ func ReadPrivate(path string) (*Private, error) {
 			{"model", &p.LLM.Model},
 			{"reasoningEffort", &p.LLM.ReasoningEffort},
 			{"extraBody", &p.LLM.ExtraBody},
+			{"timezone", &p.LLM.Timezone},
 		} {
 			if value, ok := llm[item.key]; ok {
 				if err := json.Unmarshal(value, item.target); err != nil {
 					return nil, errors.New("私有配置读取失败，请检查文件权限、JSON 格式及字段类型")
 				}
 			}
+		}
+		if value, ok := llm["routes"]; ok {
+			// Shape and values are validated in Load so configuration errors can
+			// be reported precisely without echoing any secret.
+			p.LLM.Routes = append(json.RawMessage(nil), value...)
 		}
 	}
 	return p, nil
@@ -249,6 +269,15 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	c.LLM.Timezone = private.LLM.Timezone
+	routesRaw := private.LLM.Routes
+	if value, ok := os.LookupEnv("LLM_ROUTES"); ok {
+		routesRaw = json.RawMessage(value)
+	}
+	c.LLM.Routes, err = ParseRoutes(routesRaw)
+	if err != nil {
+		return Config{}, err
+	}
 	if err := validateOrigin(c.Origin); err != nil {
 		return Config{}, err
 	}
@@ -338,6 +367,136 @@ func ParseExtraBody(value string) (map[string]any, error) {
 		return nil, failure
 	}
 	return object, nil
+}
+
+var clockPattern = regexp.MustCompile(`^([01]\d|2[0-3]):([0-5]\d)$`)
+
+// ParseClock turns "20:00" into 1200 minutes. ok is false for anything that is
+// not a wall-clock HH:MM, including "8:00".
+func ParseClock(value string) (int, bool) {
+	match := clockPattern.FindStringSubmatch(value)
+	if match == nil {
+		return 0, false
+	}
+	hour := int(match[1][0]-'0')*10 + int(match[1][1]-'0')
+	minute := int(match[2][0]-'0')*10 + int(match[2][1]-'0')
+	return hour*60 + minute, true
+}
+
+// ParseRoutes validates LLM_ROUTES / llm.routes. Windows are half-open
+// [from, to) and may wrap past midnight. Errors never include secret values.
+func ParseRoutes(raw []byte) ([]Route, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var items []json.RawMessage
+	if err := jsonutil.Decode(raw, &items); err != nil || items == nil {
+		return nil, errors.New("LLM_ROUTES / llm.routes 必须是最多 8 项的数组")
+	}
+	if len(items) > 8 {
+		return nil, errors.New("LLM_ROUTES / llm.routes 必须是最多 8 项的数组")
+	}
+	routes := make([]Route, 0, len(items))
+	for index, item := range items {
+		var fields struct {
+			From     string                     `json:"from"`
+			To       string                     `json:"to"`
+			Provider map[string]json.RawMessage `json:"provider"`
+		}
+		if err := jsonutil.Decode(item, &fields); err != nil {
+			return nil, fmt.Errorf("llm.routes[%d] 必须是对象", index)
+		}
+		if _, ok := ParseClock(fields.From); !ok {
+			return nil, fmt.Errorf("llm.routes[%d].from/to 必须是 HH:MM", index)
+		}
+		if _, ok := ParseClock(fields.To); !ok {
+			return nil, fmt.Errorf("llm.routes[%d].from/to 必须是 HH:MM", index)
+		}
+		if fields.From == fields.To {
+			return nil, fmt.Errorf("llm.routes[%d] 的 from 与 to 不能相同", index)
+		}
+		if fields.Provider == nil {
+			return nil, fmt.Errorf("llm.routes[%d].provider 必须是对象", index)
+		}
+		provider := LLM{}
+		for _, target := range []struct {
+			key    string
+			field  *string
+			needed bool
+		}{
+			{"baseUrl", &provider.BaseURL, true},
+			{"apiKey", &provider.APIKey, true},
+			{"model", &provider.Model, true},
+			{"reasoningEffort", &provider.ReasoningEffort, false},
+			{"timezone", &provider.Timezone, false},
+		} {
+			value, ok := fields.Provider[target.key]
+			if !ok {
+				if target.needed {
+					return nil, fmt.Errorf("llm.routes[%d].provider.%s 不能为空", index, target.key)
+				}
+				continue
+			}
+			if err := json.Unmarshal(value, target.field); err != nil {
+				return nil, fmt.Errorf("llm.routes[%d].provider.%s 必须是字符串", index, target.key)
+			}
+			if target.needed && *target.field == "" {
+				return nil, fmt.Errorf("llm.routes[%d].provider.%s 不能为空", index, target.key)
+			}
+		}
+		if value, ok := fields.Provider["extraBody"]; ok {
+			var body string
+			if err := json.Unmarshal(value, &body); err != nil {
+				return nil, fmt.Errorf("llm.routes[%d].provider.extraBody 必须是字符串", index)
+			}
+			parsed, err := ParseExtraBody(body)
+			if err != nil {
+				return nil, err
+			}
+			provider.ExtraBody = parsed
+		}
+		if provider.Timezone != "" {
+			if _, err := time.LoadLocation(provider.Timezone); err != nil {
+				return nil, fmt.Errorf("llm.routes[%d].provider.timezone 必须是有效的 IANA 时区", index)
+			}
+		}
+		routes = append(routes, Route{From: fields.From, To: fields.To, Provider: provider})
+	}
+	return routes, nil
+}
+
+// routeLocation is the zone used to read the wall clock for routing.
+func (c Config) routeLocation() *time.Location {
+	if c.LLM.Timezone != "" {
+		if location, err := time.LoadLocation(c.LLM.Timezone); err == nil {
+			return location
+		}
+	}
+	return c.Location()
+}
+
+// ProviderAt returns the provider that is active at now. The top-level LLM
+// fields are the fallback when no window matches.
+func (c Config) ProviderAt(now time.Time) LLM {
+	moment := now.In(c.routeLocation())
+	minutes := moment.Hour()*60 + moment.Minute()
+	for _, route := range c.LLM.Routes {
+		from, okFrom := ParseClock(route.From)
+		to, okTo := ParseClock(route.To)
+		if !okFrom || !okTo {
+			continue
+		}
+		active := minutes >= from && minutes < to
+		if from > to {
+			active = minutes >= from || minutes < to
+		}
+		if active {
+			return route.Provider
+		}
+	}
+	fallback := c.LLM
+	fallback.Routes = nil
+	return fallback
 }
 
 // Location returns the configured IANA location. Load has already validated it.

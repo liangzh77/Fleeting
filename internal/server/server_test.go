@@ -600,7 +600,7 @@ func TestResultChangeRemovedAndMixed(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := `{"sections":[],"sources":[{"id":"` + a.ID + `","version":1,"day":"` + a.Day + `"},{"id":"ghost","version":1,"day":"` + a.Day + `"}]}`
-	if err := f.store.SaveReady("job-1", data, "2026-10-01T00:00:00.000Z"); err != nil {
+	if err := f.store.SaveReady("job-1", data, "2026-10-01T00:00:00.000Z", "mock"); err != nil {
 		t.Fatal(err)
 	}
 	removed := bodyJSON(t, f.request(http.MethodGet, "/api/result?kind=day&period="+a.Day, nil, nil))

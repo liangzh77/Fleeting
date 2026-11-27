@@ -125,11 +125,15 @@ type AI struct {
 	cfg     config.Config
 	fetcher Fetcher
 	warnf   func(format string, args ...any)
+	// now resolves the wall clock per model call, so a long job that crosses a
+	// window boundary finishes on the provider that is active when each call is
+	// made. Tests override it.
+	now func() time.Time
 }
 
 // New creates an AI service backed by net/http.
 func New(st *store.Store, cfg config.Config) *AI {
-	return &AI{store: st, cfg: cfg, fetcher: http.DefaultClient.Do, warnf: log.Printf}
+	return &AI{store: st, cfg: cfg, fetcher: http.DefaultClient.Do, warnf: log.Printf, now: time.Now}
 }
 
 // NewWithFetcher creates an AI service with an explicit transport, for tests.
@@ -137,12 +141,25 @@ func NewWithFetcher(st *store.Store, cfg config.Config, fetcher Fetcher, warnf f
 	if warnf == nil {
 		warnf = func(string, ...any) {}
 	}
-	return &AI{store: st, cfg: cfg, fetcher: fetcher, warnf: warnf}
+	return &AI{store: st, cfg: cfg, fetcher: fetcher, warnf: warnf, now: time.Now}
 }
 
-// Configured reports whether all three provider settings are present.
+func providerComplete(provider config.LLM) bool {
+	return provider.BaseURL != "" && provider.APIKey != "" && provider.Model != ""
+}
+
+// Provider returns the provider that is active right now.
+func (a *AI) Provider() config.LLM {
+	return a.cfg.ProviderAt(a.now())
+}
+
+// Configured reports whether the active provider is usable, so callers do not
+// start a job that cannot finish in the current window.
 func (a *AI) Configured() bool {
-	return a.cfg.LLM.BaseURL != "" && a.cfg.LLM.APIKey != "" && a.cfg.LLM.Model != ""
+	if len(a.cfg.LLM.Routes) == 0 {
+		return providerComplete(a.cfg.LLM)
+	}
+	return providerComplete(a.Provider())
 }
 
 type aiError struct {
@@ -199,6 +216,9 @@ type generator struct {
 	inputs  []input
 	chunks  [][]input
 	calls   int
+	// usedModels are the models actually called, in first-use order. A job that
+	// crosses a window boundary can legitimately use more than one.
+	usedModels []string
 }
 
 // Generate runs one daily or monthly organization job. automaticDay is set by
@@ -230,7 +250,7 @@ func (a *AI) Generate(kind, period, automaticDay string) error {
 	if err != nil {
 		return aiErr("生成失败，请稍后重试")
 	}
-	if err := a.store.ClaimResult(id, kind, period, fingerprint, a.cfg.LLM.Model, config.FormatISO(time.Now()), automaticDay); err != nil {
+	if err := a.store.ClaimResult(id, kind, period, fingerprint, a.Provider().Model, config.FormatISO(time.Now()), automaticDay); err != nil {
 		switch {
 		case errors.Is(err, store.ErrAlreadyRunning):
 			return aiErr("已有生成进行中，请稍后重试")
@@ -306,7 +326,11 @@ func (a *AI) run(id, kind, period string, entries []store.Entry, oversized bool)
 	if err != nil {
 		return err
 	}
-	return a.store.SaveReady(id, string(encoded), config.FormatISO(time.Now()))
+	used := strings.Join(g.usedModels, " + ")
+	if used == "" {
+		used = a.Provider().Model
+	}
+	return a.store.SaveReady(id, string(encoded), config.FormatISO(time.Now()), used)
 }
 
 func buildInputs(entries []store.Entry, location *time.Location) ([]input, error) {
@@ -402,8 +426,18 @@ func (g *generator) call(instruction string, data any) (map[string]any, error) {
 	if err != nil || dataLength > 60000 {
 		return nil, aiErr(limitMessage)
 	}
+	provider := g.ai.Provider()
+	if provider.Model != "" {
+		known := false
+		for _, model := range g.usedModels {
+			known = known || model == provider.Model
+		}
+		if !known {
+			g.usedModels = append(g.usedModels, provider.Model)
+		}
+	}
 	body := map[string]any{
-		"model":           g.ai.cfg.LLM.Model,
+		"model":           provider.Model,
 		"response_format": map[string]any{"type": "json_object"},
 		"max_tokens":      8192,
 	}
@@ -415,10 +449,10 @@ func (g *generator) call(instruction string, data any) (map[string]any, error) {
 		{"role": "system", "content": systemPrompt + "\n" + instruction},
 		{"role": "user", "content": string(encodedData)},
 	}
-	if g.ai.cfg.LLM.ReasoningEffort != "" {
-		body["reasoning_effort"] = g.ai.cfg.LLM.ReasoningEffort
+	if provider.ReasoningEffort != "" {
+		body["reasoning_effort"] = provider.ReasoningEffort
 	}
-	for key, value := range g.ai.cfg.LLM.ExtraBody {
+	for key, value := range provider.ExtraBody {
 		body[key] = value
 	}
 	payload, err := jsonutil.Marshal(body)
@@ -427,13 +461,13 @@ func (g *generator) call(instruction string, data any) (map[string]any, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	endpoint := strings.TrimSuffix(g.ai.cfg.LLM.BaseURL, "/") + "/chat/completions"
+	endpoint := strings.TrimSuffix(provider.BaseURL, "/") + "/chat/completions"
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, aiErr("模型网络或格式错误，请检查配置并重试")
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Authorization", "Bearer "+g.ai.cfg.LLM.APIKey)
+	request.Header.Set("Authorization", "Bearer "+provider.APIKey)
 	response, err := g.ai.fetcher(request)
 	if err != nil {
 		return nil, aiErr("模型网络或格式错误，请检查配置并重试")

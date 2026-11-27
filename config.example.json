@@ -4,16 +4,28 @@
   "database": "./data/fleeting.sqlite",
   "passwordHash": "",
   "llm": {
-    "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+    "baseUrl": "https://ollama.com/v1",
     "apiKey": "",
-    "model": "deepseek-v4-1-flash-260910",
-    "reasoningEffort": "",
-    "extraBody": "",
-    "_reasoningExamples": {
-      "note": "仅作示例注释，不发送；实测部分服务商默认思考变慢并可能截断，可用 none 关闭，是否支持由服务商决定；默认空字符串保持原行为",
-      "reasoningEffort": "none",
-      "extraBody": "{\"thinking\":{\"type\":\"disabled\"}}",
-      "alternativeExtraBody": "{\"enable_thinking\":false}"
+    "model": "deepseek-v4.1-flash",
+    "reasoningEffort": "none",
+    "timezone": "Asia/Shanghai",
+    "routes": [
+      {
+        "from": "20:00",
+        "to": "02:00",
+        "provider": {
+          "baseUrl": "https://api.deepseek.com",
+          "apiKey": "",
+          "model": "deepseek-flash",
+          "reasoningEffort": "none"
+        }
+      }
+    ],
+    "_note": {
+      "provider": "顶层 baseUrl/apiKey/model 是兜底提供商：没有任何 routes 命中时使用。",
+      "routes": "按 llm.timezone（缺省用顶层 timezone）的当地时钟选提供商；窗口左闭右开 [from, to)，可跨零点（20:00→02:00 表示 20:00 到次日 01:59）；多个窗口命中时先写的生效；最多 8 条。",
+      "reasoningEffort": "部分服务商默认开思考（更慢、更易截断），实测 none 可关闭；是否支持由服务商决定，空字符串表示不发送。",
+      "extraBody": "可选，JSON 字符串，最多 2000 字符，不能覆盖 model/messages/stream/tools/response_format/max_tokens。"
     }
   }
 }

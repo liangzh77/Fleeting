@@ -1101,3 +1101,130 @@ func number(value any) int {
 	}
 	return -1
 }
+
+func TestProviderSelectionPerCallAndRecordedModel(t *testing.T) {
+	st := newStore(t)
+	cfg := testConfig()
+	cfg.Timezone = "Asia/Shanghai"
+	cfg.LLM = config.LLM{
+		BaseURL: "https://ollama.example/v1", APIKey: "ollama-key", Model: "ollama-model",
+		ReasoningEffort: "none", Timezone: "Asia/Shanghai",
+		Routes: []config.Route{{
+			From: "20:00", To: "02:00",
+			Provider: config.LLM{
+				BaseURL: "https://deepseek.example", APIKey: "deepseek-key",
+				Model: "deepseek-model", ReasoningEffort: "none",
+			},
+		}},
+	}
+	entry := mustCreate(t, st, "测试记录，用来跑一次真实结构校验。", "route-key", mustTime("2026-10-01T08:00:00Z"))
+
+	type seen struct{ host, auth, model, reasoning string }
+	var calls []seen
+	service := NewWithFetcher(st, cfg, func(request *http.Request) (*http.Response, error) {
+		var body map[string]any
+		raw, _ := io.ReadAll(request.Body)
+		if err := jsonutil.Decode(raw, &body); err != nil {
+			t.Fatal(err)
+		}
+		reasoning, _ := body["reasoning_effort"].(string)
+		model, _ := body["model"].(string)
+		calls = append(calls, seen{request.URL.Host, request.Header.Get("Authorization"), model, reasoning})
+		// 回显本次调用收到的记录，模拟"保真整理"。
+		messages, _ := body["messages"].([]any)
+		userContent, _ := messages[1].(map[string]any)["content"].(string)
+		var payload any
+		if err := jsonutil.Decode([]byte(userContent), &payload); err != nil {
+			t.Fatal(err)
+		}
+		var items []any
+		switch typed := payload.(type) {
+		case []any:
+			items = typed
+		case map[string]any:
+			items, _ = typed["originals"].([]any)
+		}
+		segments := make([]any, 0, len(items))
+		for _, item := range items {
+			record, _ := item.(map[string]any)
+			id, _ := record["id"].(string)
+			text, _ := record["text"].(string)
+			segments = append(segments, map[string]any{"text": text, "sources": []any{id}})
+		}
+		content, _ := jsonutil.Marshal(map[string]any{
+			"sections": []any{map[string]any{"period": "上午", "segments": segments}},
+		})
+		envelope, _ := jsonutil.Marshal(map[string]any{
+			"choices": []any{map[string]any{
+				"finish_reason": "stop",
+				"message":       map[string]any{"content": string(content)},
+			}},
+		})
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(envelope))}, nil
+	}, func(string, ...any) {})
+	// 20:30 北京时间：窗口内
+	service.now = func() time.Time {
+		return time.Date(2026, 10, 1, 20, 30, 0, 0, time.FixedZone("CST", 8*3600))
+	}
+	if !service.Configured() {
+		t.Fatal("窗口内的提供商完整，应判定为已配置")
+	}
+	if err := service.Generate("day", entry.Day, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) == 0 {
+		t.Fatal("应该有模型调用")
+	}
+	for _, call := range calls {
+		if call.host != "deepseek.example" || call.auth != "Bearer deepseek-key" ||
+			call.model != "deepseek-model" || call.reasoning != "none" {
+			t.Fatalf("窗口内请求应整体使用 DeepSeek 提供商: %+v", call)
+		}
+	}
+	result, err := st.LatestReady("day", entry.Day)
+	if err != nil || result == nil {
+		t.Fatalf("result: %+v %v", result, err)
+	}
+	if result.Model != "deepseek-model" {
+		t.Fatalf("结果应记录实际使用的模型，得到 %q", result.Model)
+	}
+
+	// 03:00 北京时间：窗口外，同一服务对象应改用顶层 Ollama。
+	service.now = func() time.Time {
+		return time.Date(2026, 10, 1, 3, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	}
+	calls = nil
+	entry2 := mustCreate(t, st, "第二条记录，用于验证时段外走另一个提供商。", "route-key-2", mustTime("2026-10-02T08:00:00Z"))
+	if err := service.Generate("day", entry2.Day, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range calls {
+		if call.host != "ollama.example" || call.auth != "Bearer ollama-key" || call.model != "ollama-model" {
+			t.Fatalf("窗口外请求应使用 Ollama 提供商: %+v", call)
+		}
+	}
+}
+
+func TestConfiguredWhenOnlyRoutesAreComplete(t *testing.T) {
+	cfg := testConfig()
+	cfg.LLM = config.LLM{
+		Routes: []config.Route{{
+			From: "20:00", To: "02:00",
+			Provider: config.LLM{BaseURL: "https://x.example", APIKey: "k", Model: "m"},
+		}},
+		Timezone: "Asia/Shanghai",
+	}
+	service := NewWithFetcher(newStore(t), cfg, nil, nil)
+	service.now = func() time.Time {
+		return time.Date(2026, 10, 1, 21, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	}
+	if !service.Configured() {
+		t.Fatal("只有路由配好、且当前在窗口内时应视为已配置")
+	}
+	service.now = func() time.Time {
+		return time.Date(2026, 10, 1, 12, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	}
+	if service.Configured() {
+		t.Fatal("窗口外且顶层提供商为空时应视为未配置")
+	}
+}

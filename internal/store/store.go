@@ -486,9 +486,10 @@ func (s *Store) ClaimResult(id, kind, period, fingerprint, model, generatedAt, a
 	})
 }
 
-// SaveReady stores a validated result.
-func (s *Store) SaveReady(id, data, generatedAt string) error {
-	_, err := s.db.Exec("UPDATE results SET state='ready',data=?,generatedAt=? WHERE id=?", data, generatedAt, id)
+// SaveReady stores a validated result and the model (or models, joined by
+// " + ") that produced it.
+func (s *Store) SaveReady(id, data, generatedAt, model string) error {
+	_, err := s.db.Exec("UPDATE results SET state='ready',data=?,generatedAt=?,model=? WHERE id=?", data, generatedAt, model, id)
 	return err
 }
 
